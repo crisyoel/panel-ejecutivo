@@ -1065,6 +1065,19 @@ footer { font-size: 10px; }
     color: #8191a8;
     font-size: 12px;
 }
+#execDiscountModal .exec-discount-row.is-descuento strong {
+    color: #d32f2f;
+}
+
+#execDiscountModal .exec-discount-row.is-prestamo {
+    background-color: #fffaf2;
+    border: 1px solid #f6e2be;
+    border-radius: 12px;
+}
+
+#execDiscountModal .exec-discount-row.is-prestamo strong {
+    color: #c97a16;
+}
 #execDiscountBanner,
 #execDiscountBanner *,
 #execDiscountModal,
