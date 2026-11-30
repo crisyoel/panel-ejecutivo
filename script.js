@@ -373,6 +373,9 @@ function render(){
         minute:'2-digit'
     }
 );
+      if (typeof actualizarBannerDescuentosEjecutivo === 'function') {
+        actualizarBannerDescuentosEjecutivo();
+    }
 }
 function calculatePaidByWasher(){
     const result={
@@ -520,3 +523,226 @@ if(data.session?.user)enterApp(data.session.user);
 if('serviceWorker' in navigator)window.addEventListener('load',
 ()=>navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('Service worker:',
 err)));
+/* ==================================================
+   BANNER Y DETALLE DE DESCUENTOS / MOVIMIENTOS (EJECUTIVO)
+   ================================================== */
+let execDiscountTickerId = null;
+
+function obtenerMovimientosDescuentoHoy() {
+    const data = businessData || (typeof appData !== 'undefined' ? appData : {}) || {};
+    const hoy = new Date();
+    const hoyTexto = hoy.toLocaleDateString();
+
+    const esHoy = (item) => {
+        if (!item) return false;
+        const d = typeof recordDate === 'function'
+            ? recordDate(item)
+            : (typeof parseLocalDate === 'function' ? parseLocalDate(item.fecha) : null);
+        if (d && typeof sameDay === 'function') return sameDay(d, hoy);
+        return !item.fecha || String(item.fecha).trim() === hoyTexto;
+    };
+
+    const registros = Array.isArray(data.registros) ? data.registros : [];
+
+    const descuentosClientes = registros
+        .filter(r => {
+            if (!esHoy(r)) return false;
+            const desc = parseFloat(r.descuento ?? r.montoDescuento ?? r.discount ?? 0) || 0;
+            return desc > 0;
+        })
+        .map(r => {
+            const monto = Math.max(0, parseFloat(r.monto ?? r.precio ?? 0) || 0);
+            const descBruto = Math.max(0, parseFloat(r.descuento ?? r.montoDescuento ?? r.discount ?? 0) || 0);
+            const montoFinal = monto > 0 ? Math.min(monto, descBruto) : descBruto;
+            return {
+                tipo: 'Descuento',
+                titulo: r.clienteNombre || r.clienteName || r.propietario || r.auto || r.placa || 'Cliente',
+                detalle: [r.auto || r.placa || '', r.servicio || r.tipoLavado || 'Lavado', r.horaCobro || r.timestamp || r.hora || '']
+                    .filter(Boolean)
+                    .join(' · '),
+                monto: montoFinal
+            };
+        });
+
+    const gastosHoy = (Array.isArray(data.gastos) ? data.gastos : []).filter(esHoy);
+
+    const salidasAdmin = gastosHoy
+        .filter(g => String(g.tipoMovimiento || 'GENERAL').toUpperCase() === 'ADMIN')
+        .map(g => ({
+            tipo: 'Administración',
+            titulo: g.concepto || 'Salida de administración',
+            detalle: ['Salida admin', g.timestamp || g.hora || ''].filter(Boolean).join(' · '),
+            monto: Math.max(0, parseFloat(g.monto) || 0)
+        }));
+
+    const prestamosLavadores = gastosHoy
+        .filter(g => String(g.tipoMovimiento || '').toUpperCase() === 'LAVADOR')
+        .map(g => {
+    const conceptoLimpio = String(g.concepto || '')
+                .replace(/^(adelanto|pr[eé]stamo)\s*[:\-–·]?\s*/i, '')
+                .trim();
+
+    const etiquetaAbajo = conceptoLimpio || 'Préstamo';
+
+    return {
+                tipo: '',
+                titulo: g.lavador ? `Adelanto a ${g.lavador}` : `Adelanto · ${etiquetaAbajo}`,
+                detalle: [etiquetaAbajo, g.timestamp || g.hora || ''].filter(Boolean).join(' · '),
+                monto: Math.max(0, parseFloat(g.monto) || 0)
+            };
+        });
+
+    const otrosMovimientos = gastosHoy
+        .filter(g => {
+            const tm = String(g.tipoMovimiento || 'GENERAL').toUpperCase();
+            return tm !== 'ADMIN' && tm !== 'LAVADOR';
+        })
+        .map(g => ({
+            tipo: 'Movimiento / gasto',
+            titulo: g.concepto || 'Movimiento de caja',
+            detalle: [g.categoria || g.tipo || 'Salida', g.timestamp || g.hora || ''].filter(Boolean).join(' · '),
+            monto: Math.max(0, parseFloat(g.monto) || 0)
+        }));
+
+    const inventarioMovimientos = (data.movimientosInventario || data.inventarioMovimientos || [])
+        .filter(esHoy)
+        .map(m => ({
+            tipo: 'Inventario',
+            titulo: m.item || m.nombre || m.concepto || 'Pago / movimiento de inventario',
+            detalle: [m.detalle || '', m.timestamp || m.hora || ''].filter(Boolean).join(' · '),
+            monto: Math.max(0, parseFloat(m.monto || m.total || m.costo) || 0)
+        }));
+
+    const principales = [...descuentosClientes, ...salidasAdmin];
+    const secundarios = [...prestamosLavadores, ...otrosMovimientos, ...inventarioMovimientos];
+    const todos = [...principales, ...secundarios];
+
+    // Solo suma los descuentos y salidas principales (no los préstamos a lavadores)
+    const total = principales.reduce((acc, item) => acc + item.monto, 0);
+
+    return { principales, secundarios, todos, total };
+}
+
+function actualizarBannerDescuentosEjecutivo() {
+    const textEl = document.getElementById('execDiscountBannerText');
+    const totalEl = document.getElementById('execDiscountBannerTotal');
+    if (!textEl || !totalEl) return;
+
+    const { principales, total } = obtenerMovimientosDescuentoHoy();
+    totalEl.textContent = `$${total.toFixed(2)}`;
+
+    if (!principales.length) {
+        textEl.textContent = 'Hoy no hay descuento';
+        textEl.classList.add('is-empty');
+        textEl.dataset.index = '0';
+        return;
+    }
+
+    textEl.classList.remove('is-empty');
+    const idx = Number(textEl.dataset.index || 0) % principales.length;
+    const actual = principales[idx];
+    textEl.dataset.index = String((idx + 1) % principales.length);
+
+    textEl.classList.remove('exec-discount-fade');
+    void textEl.offsetWidth;
+    textEl.classList.add('exec-discount-fade');
+    textEl.textContent = `${actual.titulo}  $${actual.monto.toFixed(2)}`;
+}
+
+function abrirModalDescuentosEjecutivo() {
+    const hoy = new Date().toLocaleDateString();
+    const { principales, secundarios, total } = obtenerMovimientosDescuentoHoy();
+
+    let modal = document.getElementById('execDiscountModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'execDiscountModal';
+        modal.className = 'exec-modal-backdrop';
+        modal.innerHTML = `
+            <div class="exec-modal-card" role="dialog" aria-modal="true" aria-labelledby="execDiscountModalTitle">
+                <div class="exec-modal-head">
+                    <div>
+                        <h3 id="execDiscountModalTitle">🏷️ Descuentos y movimientos</h3>
+                        <small id="execDiscountModalDate"></small>
+                    </div>
+                    <button type="button" class="exec-modal-close" id="execDiscountModalClose" aria-label="Cerrar">&times;</button>
+                </div>
+                <div class="exec-modal-summary">
+                    <span>Total acumulado hoy</span>
+                    <strong id="execDiscountModalTotal">$0.00</strong>
+                </div>
+                <div class="exec-modal-body" id="execDiscountModalBody"></div>
+            </div>`;
+        document.body.appendChild(modal);
+
+        document.getElementById('execDiscountModalClose')?.addEventListener('click', () => {
+            modal.classList.remove('open');
+        });
+        modal.addEventListener('click', ev => {
+            if (ev.target === modal) modal.classList.remove('open');
+        });
+    }
+
+    modal.querySelector('#execDiscountModalDate').textContent = `Fecha: ${hoy}`;
+    modal.querySelector('#execDiscountModalTotal').textContent = `$${Number(total || 0).toFixed(2)}`;
+
+        const renderFila = item => {
+        const textoOriginal = `${item.tipo || ''} ${item.titulo || ''}`;
+        const esPrestamo = /pr[eé]stamo|adelanto|lavador/i.test(textoOriginal);
+        const claseTipo = esPrestamo ? 'is-prestamo' : 'is-descuento';
+
+        const tituloLimpio = String(item.titulo || '').replace(/^pr[eé]stamo\b/i, 'Adelanto');
+        const tipoLimpio = String(item.tipo || '').replace(/pr[eé]stamo\s*\/?\s*/i, '');
+        const detalle = [tipoLimpio, item.detalle].filter(Boolean).join(' · ');
+
+        return `
+            <div class="exec-discount-row ${claseTipo}">
+                <div>
+                    <b>${escapeHTML(tituloLimpio)}</b>
+                    <small>${escapeHTML(detalle)}</small>
+                </div>
+                <strong>-$${Number(item.monto || 0).toFixed(2)}</strong>
+            </div>`;
+    };
+
+    let html = '';
+    if (principales.length) {
+        html += `<div class="exec-modal-section-title">Descuentos y salidas de administración</div>`;
+        html += principales.map(renderFila).join('');
+    }
+        if (secundarios.length) {
+        html += `<div class="exec-modal-section-title">Adelantos, inventario y otros movimientos</div>`;
+        html += secundarios.map(renderFila).join('');
+    }
+    if (!html) {
+        html = `<div class="exec-discount-empty">Hoy no hay descuento ni movimientos registrados.</div>`;
+    }
+
+    modal.querySelector('#execDiscountModalBody').innerHTML = html;
+    modal.classList.add('open');
+}
+
+
+function iniciarBannerDescuentosEjecutivo() {
+    actualizarBannerDescuentosEjecutivo();
+    if (execDiscountTickerId) clearInterval(execDiscountTickerId);
+    execDiscountTickerId = setInterval(actualizarBannerDescuentosEjecutivo, 3500);
+
+    const banner = document.getElementById('execDiscountBanner');
+    if (banner && !banner.dataset.bound) {
+        banner.dataset.bound = '1';
+        banner.addEventListener('click', abrirModalDescuentosEjecutivo);
+        banner.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                abrirModalDescuentosEjecutivo();
+            }
+        });
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', iniciarBannerDescuentosEjecutivo, { once: true });
+} else {
+    iniciarBannerDescuentosEjecutivo();
+}
