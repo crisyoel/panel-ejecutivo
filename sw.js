@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tato-panel-v3';
+const CACHE_NAME = 'tato-panel-v3.1';
 const CORE = [
     './',
     './index.html',
