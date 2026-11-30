@@ -397,7 +397,7 @@ button,input,select {
     display: block;
     font-size: 29px;
     letter-spacing: -1px;
-    color: #147db7;
+    color: #16a879;
     margin-top: 6px
 }
 .cash-breakdown {
@@ -411,7 +411,13 @@ button,input,select {
 }
 .cash-breakdown b {
     color: #34516f;
-    font-size: 11px
+    font-size: 13px
+}
+.cash-breakdown > div:has(#extraIn) {
+    display: none;
+}
+.cash-breakdown b#cashOut {
+    color: #e53935;
 }
 .activity-list {
     margin-top: 13px
@@ -798,4 +804,277 @@ footer { font-size: 10px; }
     .activity-kind {
         font-size: 9px;
     }
+}
+/* ==================================================
+   BANNER HORIZONTAL Y MODAL DE DESCUENTOS (VISTA EJECUTIVA)
+   ================================================== */
+.exec-discount-banner {
+    margin-top: 12px;
+    padding: 14px 16px;
+    border-radius: 17px;
+    background: linear-gradient(120deg, #fff6f6 0%, #fffafa 65%, #fff2f2 100%);
+    border: 1px solid #f7d4d4;
+    box-shadow: 0 8px 24px rgba(185, 48, 48, 0.06);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    width: 100%;
+}
+
+.exec-discount-banner:hover {
+    border-color: #f0b6b6;
+    box-shadow: 0 10px 26px rgba(185, 48, 48, 0.1);
+}
+
+.exec-discount-banner:active {
+    transform: scale(0.99);
+}
+
+.exec-discount-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.exec-discount-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: rgba(229, 57, 53, 0.11);
+    border: 1px solid rgba(229, 57, 53, 0.18);
+    display: grid;
+    place-items: center;
+    font-size: 17px;
+    flex: 0 0 auto;
+}
+
+.exec-discount-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.exec-discount-kicker {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1.2px;
+    color: #c94a4a;
+}
+
+.exec-discount-text {
+    font-size: 13px;
+    font-weight: 800;
+    color: #8f2424;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.exec-discount-text.is-empty {
+    color: #7c5c5c;
+    font-weight: 700;
+}
+
+.exec-discount-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.exec-discount-total {
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(229, 57, 53, 0.12);
+    color: #c62828;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.exec-discount-chevron {
+    color: #c94a4a;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.exec-discount-fade {
+    animation: execDiscountFadeIn 0.28s ease;
+}
+
+@keyframes execDiscountFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(3px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Modal de detalle al tocar el banner */
+.exec-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(16, 45, 80, 0.36);
+    backdrop-filter: blur(3px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 9999;
+}
+
+.exec-modal-backdrop.open {
+    display: flex;
+}
+
+.exec-modal-card {
+    width: min(100%, 480px);
+    max-height: 84vh;
+    background: #ffffff;
+    border: 1px solid #f2d7d7;
+    border-radius: 22px;
+    box-shadow: 0 24px 60px rgba(16, 45, 80, 0.2);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.exec-modal-head {
+    padding: 16px 18px;
+    background: linear-gradient(120deg, #fff5f5, #ffffff);
+    border-bottom: 1px solid #f5e2e2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.exec-modal-head h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: #172b4d;
+}
+
+.exec-modal-head small {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: #8191a8;
+}
+
+.exec-modal-close {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    border: 1px solid #f0d6d6;
+    background: #fff;
+    color: #b73232;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    padding-bottom: 6px;
+}
+
+.exec-modal-summary {
+    margin: 14px 18px 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: #fff6f6;
+    border: 1px solid #f7d8d8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.exec-modal-summary span {
+    font-size: 11px;
+    color: #8b5c5c;
+    font-weight: 700;
+}
+
+.exec-modal-summary strong {
+    font-size: 18px;
+    color: #c62828;
+    font-weight: 800;
+}
+
+.exec-modal-body {
+    padding: 14px 18px 18px;
+    overflow-y: auto;
+    display: grid;
+    gap: 10px;
+}
+
+.exec-modal-section-title {
+    margin: 6px 0 2px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #8191a8;
+}
+
+.exec-discount-row {
+    padding: 11px 13px;
+    border-radius: 14px;
+    border: 1px solid #eef2f7;
+    background: #fcfdff;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.exec-discount-row b {
+    display: block;
+    font-size: 12px;
+    color: #172b4d;
+}
+
+.exec-discount-row small {
+    display: block;
+    margin-top: 3px;
+    font-size: 10px;
+    color: #8191a8;
+    line-height: 1.35;
+}
+
+.exec-discount-row strong {
+    font-size: 13px;
+    font-weight: 800;
+    color: #d32f2f;
+    white-space: nowrap;
+}
+
+.exec-discount-empty {
+    text-align: center;
+    padding: 22px 12px;
+    color: #8191a8;
+    font-size: 12px;
+}
+#execDiscountModal .exec-discount-row.is-descuento strong {
+    color: #d32f2f;
+}
+
+#execDiscountModal .exec-discount-row.is-prestamo {
+    background-color: #fffaf2;
+    border: 1px solid #f6e2be;
+    border-radius: 12px;
+}
+
+#execDiscountModal .exec-discount-row.is-prestamo strong {
+    color: #c97a16;
 }
