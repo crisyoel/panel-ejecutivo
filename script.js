@@ -376,6 +376,9 @@ function render(){
       if (typeof actualizarBannerDescuentosEjecutivo === 'function') {
         actualizarBannerDescuentosEjecutivo();
     }
+    if (typeof refrescarModalPendientesSiAbierto === 'function') {
+        refrescarModalPendientesSiAbierto();
+    }
 }
 function calculatePaidByWasher(){
     const result={
@@ -745,4 +748,492 @@ if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', iniciarBannerDescuentosEjecutivo, { once: true });
 } else {
     iniciarBannerDescuentosEjecutivo();
+}
+
+/* ==================================================
+   VEHÍCULOS PENDIENTES Y GENERADOR DE TICKET DIGITAL
+   ================================================== */
+let pendingModalAllMode = false;
+let activeTicketRecord = null;
+let activeTicketCode = '';
+
+function getPendingVehicles(allTime = false) {
+    const all = Array.isArray(businessData?.registros) ? businessData.registros : [];
+    const baseList = allTime ? all : getPeriodRecords();
+    return baseList
+        .filter(r => r.estadoPago === 'PENDIENTE')
+        .sort((a, b) => (Number(b.registroAt) || 0) - (Number(a.registroAt) || 0));
+}
+
+function getPlateValue(r, idx = 0) {
+    const rawPlate = String(r.placa || '').trim().toUpperCase();
+    if (rawPlate) return rawPlate;
+    const rawAuto = String(r.auto || '').trim().toUpperCase();
+    if (rawAuto) return rawAuto;
+    return `TICKET-${String(idx + 1).padStart(2, '0')}`;
+}
+
+function formatBrandAndModel(r) {
+    const plateClean = String(r.placa || r.auto || '').trim().toUpperCase();
+
+    const marca = String(r.marca || r.brand || r.marcaAuto || '').trim();
+    const modelo = String(r.modelo || r.model || r.modeloAuto || '').trim();
+    const combined = [marca, modelo].filter(Boolean).join(' ');
+    if (combined && combined.toUpperCase() !== plateClean) return combined;
+
+    const customName = String(
+        r.marcaModelo ||
+        r.vehiculoMarcaModelo ||
+        r.vehiculoDetalle ||
+        r.detalleVehiculo ||
+        r.nombreVehiculo ||
+        r.vehiculoNombre ||
+        ''
+    ).trim();
+    if (customName && customName.toUpperCase() !== plateClean) return customName;
+
+    const tipo = String(r.tipoVehiculo || r.vehiculo || r.tipo || '').trim();
+    if (tipo && tipo.toUpperCase() !== plateClean) return tipo;
+
+    return 'Vehículo';
+}
+
+function formatPendingListSubtitleTag(r, plate) {
+    const brandModel = formatBrandAndModel(r);
+    const tipo = String(r.tipoVehiculo || r.vehiculo || '').trim();
+    const plateClean = String(plate || '').trim().toUpperCase();
+
+    if (brandModel && brandModel.toUpperCase() !== plateClean && brandModel !== 'Vehículo') {
+        return brandModel;
+    }
+    if (tipo && tipo.toUpperCase() !== plateClean) {
+        return tipo;
+    }
+    return '';
+}
+
+function formatServiceList(r) {
+    if (Array.isArray(r.serviciosArray) && r.serviciosArray.length) {
+        return r.serviciosArray.map(s => String(s).trim()).filter(Boolean).join(' + ');
+    }
+    return String(r.servicio || r.tipoLavado || 'Lavado general').trim();
+}
+
+function formatDayAndDate(r) {
+    const d = recordDate(r);
+    if (!d) return r.fecha || 'Hoy';
+    const dayName = d.toLocaleDateString('es-PA', { weekday: 'long' });
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    const capDay = dayName.charAt(0).toUpperCase() + dayName.slice(1);
+    return `${capDay}, ${day}/${month}/${year}`;
+}
+
+function formatServiceHour(r) {
+    return r.hora || r.horaEntrada || r.timestamp || '—';
+}
+
+function buildTicketNumber(r, idx = 0) {
+    return getPlateValue(r, idx);
+}
+
+function buildTicketPayload(r, ticketCode = 'SIN-PLACA') {
+    const ticketNumber = getPlateValue(r) || String(ticketCode || 'SIN-PLACA').trim().toUpperCase();
+    const vehicleModel = formatBrandAndModel(r);
+    const client = r.clienteNombre || r.clienteName || r.propietario || '';
+    const service = formatServiceList(r);
+    const washer = r.lavador || 'Sin asignar';
+    const dayDate = formatDayAndDate(r);
+    const hour = formatServiceHour(r);
+    const regularPrice = num(r.monto ?? r.precio);
+    const rawDiscount = num(r.descuento ?? r.montoDescuento ?? r.discount);
+    const discount = Math.min(regularPrice, rawDiscount);
+    const tip = num(r.propina);
+    const total = Math.max(0, regularPrice - discount) + tip;
+
+    return {
+        ticketCode: ticketNumber,
+        vehicleModel,
+        client,
+        service,
+        washer,
+        dayDate,
+        hour,
+        regularPrice,
+        discount,
+        tip,
+        total
+    };
+}
+
+function formatTicketWhatsAppText(payload) {
+    const lines = [
+        `🧾 *TATO CAR WASH · TICKET PENDIENTE*`,
+        `Ticket: *#${payload.ticketCode}*`,
+        `──────────────────────`,
+        `🚗 *Vehículo:* ${payload.vehicleModel}`,
+        ...(payload.client ? [`👤 *Cliente:* ${payload.client}`] : []),
+        `🧼 *Servicio:* ${payload.service}`,
+        `👷 *Lavador:* ${payload.washer}`,
+        `📅 *Día / Fecha:* ${payload.dayDate}`,
+        `🕒 *Hora:* ${payload.hour}`,
+        `──────────────────────`,
+        `Precio regular: ${money(payload.regularPrice)}`,
+        ...(payload.discount > 0 ? [`Descuento: -${money(payload.discount)}`] : []),
+        ...(payload.tip > 0 ? [`Propina: ${money(payload.tip)}`] : []),
+        `💰 *TOTAL PENDIENTE: ${money(payload.total)}*`,
+        `Estado: *PENDIENTE DE COBRO*`
+    ];
+    return lines.join('\n');
+}
+
+function renderTicketCanvas(payload) {
+    const scale = 2;
+    const width = 440;
+    const hasClient = Boolean(payload.client);
+    const hasDiscount = payload.discount > 0;
+    const hasTip = payload.tip > 0;
+    const height = 576 + (hasClient ? 28 : 0) + (hasDiscount ? 28 : 0) + (hasTip ? 28 : 0);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = '#f4f8fd';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(18, 18, width - 36, height - 36, 22);
+    ctx.fill();
+
+    ctx.fillStyle = '#102d50';
+    ctx.beginPath();
+    ctx.roundRect(18, 18, width - 36, 112, [22, 22, 0, 0]);
+    ctx.fill();
+
+    ctx.fillStyle = '#55c6e9';
+    ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('COMPROBANTE DIGITAL · VEHÍCULO PENDIENTE', 38, 50);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('Tato Car Wash', 38, 78);
+
+    ctx.fillStyle = '#cbdcf0';
+    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(`Ticket #${payload.ticketCode}  ·  PENDIENTE DE COBRO`, 38, 103);
+
+    let y = 162;
+    const drawRow = (label, value, highlightColor = '#172b4d', isBoldVal = true) => {
+        ctx.fillStyle = '#7b8fa8';
+        ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(label, 38, y);
+
+        ctx.fillStyle = highlightColor;
+        ctx.font = `${isBoldVal ? '700' : '600'} 13px "Plus Jakarta Sans", sans-serif`;
+        const valStr = String(value);
+        const maxW = 225;
+        let clipped = valStr;
+        while (ctx.measureText(clipped).width > maxW && clipped.length > 3) {
+            clipped = clipped.slice(0, -1);
+        }
+        if (clipped !== valStr) clipped += '…';
+        ctx.fillText(clipped, width - 38 - ctx.measureText(clipped).width, y);
+        y += 28;
+    };
+
+    drawRow('Vehículo', payload.vehicleModel);
+    if (hasClient) drawRow('Cliente', payload.client);
+    drawRow('Servicio', payload.service, '#168bd2');
+    drawRow('Lavador', payload.washer);
+    drawRow('Día y fecha', payload.dayDate, '#34516f', false);
+    drawRow('Hora', payload.hour, '#34516f', false);
+
+    y += 4;
+    ctx.strokeStyle = '#e5edf6';
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(38, y);
+    ctx.lineTo(width - 38, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    y += 26;
+
+    drawRow('Precio regular', money(payload.regularPrice), '#34516f');
+    if (hasDiscount) drawRow('Descuento', `-${money(payload.discount)}`, '#d32f2f');
+    if (hasTip) drawRow('Propina', money(payload.tip), '#15966d');
+
+    y += 4;
+    ctx.fillStyle = '#fff6ea';
+    ctx.beginPath();
+    ctx.roundRect(38, y - 14, width - 76, 54, 14);
+    ctx.fill();
+
+    ctx.fillStyle = '#9a5b13';
+    ctx.font = '800 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('TOTAL PENDIENTE', 52, y + 18);
+
+    ctx.fillStyle = '#d97706';
+    ctx.font = '800 20px "Plus Jakarta Sans", sans-serif';
+    const totalStr = money(payload.total);
+    ctx.fillText(totalStr, width - 52 - ctx.measureText(totalStr).width, y + 20);
+
+    y += 66;
+    ctx.fillStyle = '#9aa8b8';
+    ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('Generado desde Panel Ejecutivo · Tato Car Wash', 38, y);
+
+    return canvas;
+}
+
+async function descargarTicketImagen() {
+    if (!activeTicketRecord) return;
+    const payload = buildTicketPayload(activeTicketRecord, activeTicketCode);
+    const canvas = renderTicketCanvas(payload);
+    const link = document.createElement('a');
+    link.download = `Ticket-${payload.ticketCode.replace(/[^a-zA-Z0-9_-]/g, '')}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    toast('Ticket descargado como imagen PNG');
+}
+
+async function compartirTicketWhatsApp() {
+    if (!activeTicketRecord) return;
+    const payload = buildTicketPayload(activeTicketRecord, activeTicketCode);
+    const text = formatTicketWhatsAppText(payload);
+
+    try {
+        const canvas = renderTicketCanvas(payload);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (blob && navigator.canShare) {
+            const file = new File([blob], `Ticket-${payload.ticketCode}.png`, { type: 'image/png' });
+            if (navigator.canShare({ files: [file] }) && typeof navigator.share === 'function') {
+                await navigator.share({
+                    title: `Ticket #${payload.ticketCode} · Tato Car Wash`,
+                    text,
+                    files: [file]
+                });
+                return;
+            }
+        }
+    } catch (err) {
+        if (err && err.name === 'AbortError') return;
+    }
+
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+}
+
+function copiarTextoTicket() {
+    if (!activeTicketRecord) return;
+    const payload = buildTicketPayload(activeTicketRecord, activeTicketCode);
+    const text = formatTicketWhatsAppText(payload);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => toast('Resumen del ticket copiado')).catch(() => {});
+    }
+}
+
+function abrirModalTicket(record, ticketCode) {
+    activeTicketRecord = record;
+    activeTicketCode = ticketCode;
+    const p = buildTicketPayload(record, ticketCode);
+
+    let modal = document.getElementById('execTicketModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'execTicketModal';
+        modal.className = 'exec-modal-backdrop';
+        modal.innerHTML = `
+            <div class="exec-modal-card ticket-modal-card" role="dialog" aria-modal="true" aria-labelledby="execTicketTitle">
+                <div class="exec-modal-head">
+                    <div>
+                        <h3 id="execTicketTitle">🧾 Ticket de vehículo pendiente</h3>
+                        <small id="execTicketSub"></small>
+                    </div>
+                    <button type="button" class="exec-modal-close" id="execTicketClose" aria-label="Cerrar">&times;</button>
+                </div>
+                <div class="exec-modal-body" id="execTicketBody"></div>
+                <div class="ticket-actions-bar">
+                    <button type="button" class="ticket-btn secondary" id="ticketDownloadBtn">⬇️ Imagen PNG</button>
+                    <button type="button" class="ticket-btn secondary" id="ticketCopyBtn">📋 Copiar</button>
+                    <button type="button" class="ticket-btn primary" id="ticketWhatsappBtn">📲 WhatsApp</button>
+                </div>
+            </div>`;
+        document.body.appendChild(modal);
+
+        document.getElementById('execTicketClose')?.addEventListener('click', () => {
+            modal.classList.remove('open');
+        });
+        modal.addEventListener('click', ev => {
+            if (ev.target === modal) modal.classList.remove('open');
+        });
+        document.getElementById('ticketDownloadBtn')?.addEventListener('click', descargarTicketImagen);
+        document.getElementById('ticketWhatsappBtn')?.addEventListener('click', compartirTicketWhatsApp);
+        document.getElementById('ticketCopyBtn')?.addEventListener('click', copiarTextoTicket);
+    }
+
+    modal.querySelector('#execTicketSub').textContent = `Comprobante #${p.ticketCode} · Tato Car Wash`;
+    modal.querySelector('#execTicketBody').innerHTML = `
+        <div class="digital-ticket">
+            <div class="ticket-top">
+                <div>
+                    <span class="ticket-kicker">TATO CAR WASH</span>
+                    <h4>Ticket #${escapeHTML(p.ticketCode)}</h4>
+                </div>
+                <span class="ticket-badge-pending">PENDIENTE</span>
+            </div>
+            <div class="ticket-rows">
+                <div class="ticket-line"><span>Vehículo</span><b>${escapeHTML(p.vehicleModel)}</b></div>
+                ${p.client ? `<div class="ticket-line"><span>Cliente</span><b>${escapeHTML(p.client)}</b></div>` : ''}
+                <div class="ticket-line"><span>Servicio</span><b class="ticket-service-val">${escapeHTML(p.service)}</b></div>
+                <div class="ticket-line"><span>Lavador</span><b>${escapeHTML(p.washer)}</b></div>
+                <div class="ticket-line"><span>Día y fecha</span><span>${escapeHTML(p.dayDate)}</span></div>
+                <div class="ticket-line"><span>Hora</span><span>${escapeHTML(p.hour)}</span></div>
+            </div>
+            <div class="ticket-dashed"></div>
+            <div class="ticket-rows">
+                <div class="ticket-line"><span>Precio regular</span><b>${money(p.regularPrice)}</b></div>
+                ${p.discount > 0 ? `<div class="ticket-line discount"><span>Descuento</span><b>-${money(p.discount)}</b></div>` : ''}
+                ${p.tip > 0 ? `<div class="ticket-line"><span>Propina</span><b>${money(p.tip)}</b></div>` : ''}
+            </div>
+            <div class="ticket-total-box">
+                <span>TOTAL PENDIENTE</span>
+                <strong>${money(p.total)}</strong>
+            </div>
+            <p class="ticket-hint">Puedes enviarlo por WhatsApp, descargar la imagen o tomar captura de pantalla.</p>
+        </div>
+    `;
+
+    modal.classList.add('open');
+}
+
+function renderPendingModalList() {
+    const modal = document.getElementById('execPendingModal');
+    if (!modal || !modal.classList.contains('open')) return;
+
+    const list = getPendingVehicles(pendingModalAllMode);
+    const totalPending = list.reduce((acc, r) => acc + transactionAmount(r), 0);
+
+    modal.querySelector('#execPendingModalCount').textContent =
+        `${list.length} ${list.length === 1 ? 'vehículo pendiente' : 'vehículos pendientes'} · ${pendingModalAllMode ? 'Todos los registros' : 'Período actual'}`;
+    modal.querySelector('#execPendingModalTotal').textContent = money(totalPending);
+
+    const toggleBtn = modal.querySelector('#execPendingScopeBtn');
+    if (toggleBtn) {
+        toggleBtn.textContent = pendingModalAllMode ? 'Ver período actual' : 'Ver todos';
+    }
+
+    const body = modal.querySelector('#execPendingModalBody');
+    if (!list.length) {
+        body.innerHTML = `<div class="exec-discount-empty">No hay vehículos pendientes de cobro en esta vista.</div>`;
+        return;
+    }
+
+    body.innerHTML = list.map((r, idx) => {
+        const code = buildTicketNumber(r, idx);
+        const extraTag = formatPendingListSubtitleTag(r, code);
+        const service = formatServiceList(r);
+        const washer = r.lavador || 'Sin lavador';
+        const hour = formatServiceHour(r);
+        const amount = transactionAmount(r);
+        const disc = Math.min(num(r.monto ?? r.precio), num(r.descuento ?? r.montoDescuento ?? r.discount));
+
+        return `
+            <div class="pending-vehicle-item">
+                <div class="pending-vehicle-info">
+                    <div class="pending-vehicle-title">
+                        <b>#${escapeHTML(code)}</b>
+                        ${extraTag ? `<span>${escapeHTML(extraTag)}</span>` : ''}
+                        ${disc > 0 ? `<span class="pending-disc-chip">Desc. -${money(disc)}</span>` : ''}
+                    </div>
+                    <small>${escapeHTML(service)} · ${escapeHTML(washer)} · ${escapeHTML(hour)}</small>
+                </div>
+                <div class="pending-vehicle-right">
+                    <strong>${money(amount)}</strong>
+                    <button type="button" class="gen-ticket-btn" data-pending-idx="${idx}">Generar ticket</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    body.querySelectorAll('.gen-ticket-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.pendingIdx);
+            const rec = list[idx];
+            if (rec) {
+                abrirModalTicket(rec, buildTicketNumber(rec, idx));
+            }
+        });
+    });
+}
+
+function refrescarModalPendientesSiAbierto() {
+    renderPendingModalList();
+}
+
+function abrirModalPendientes() {
+    let modal = document.getElementById('execPendingModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'execPendingModal';
+        modal.className = 'exec-modal-backdrop';
+        modal.innerHTML = `
+            <div class="exec-modal-card pending-modal-card" role="dialog" aria-modal="true" aria-labelledby="execPendingModalTitle">
+                <div class="exec-modal-head">
+                    <div>
+                        <h3 id="execPendingModalTitle">⏳ Vehículos pendientes</h3>
+                        <small id="execPendingModalCount"></small>
+                    </div>
+                    <div class="pending-head-actions">
+                        <button type="button" class="pending-scope-btn" id="execPendingScopeBtn">Ver todos</button>
+                        <button type="button" class="exec-modal-close" id="execPendingModalClose" aria-label="Cerrar">&times;</button>
+                    </div>
+                </div>
+                <div class="exec-modal-summary pending-summary">
+                    <span>Saldo total por cobrar</span>
+                    <strong id="execPendingModalTotal">$0.00</strong>
+                </div>
+                <div class="exec-modal-body" id="execPendingModalBody"></div>
+            </div>`;
+        document.body.appendChild(modal);
+
+        document.getElementById('execPendingModalClose')?.addEventListener('click', () => {
+            modal.classList.remove('open');
+        });
+        document.getElementById('execPendingScopeBtn')?.addEventListener('click', () => {
+            pendingModalAllMode = !pendingModalAllMode;
+            renderPendingModalList();
+        });
+        modal.addEventListener('click', ev => {
+            if (ev.target === modal) modal.classList.remove('open');
+        });
+    }
+
+    pendingModalAllMode = false;
+    modal.classList.add('open');
+    renderPendingModalList();
+}
+
+function iniciarPendientesYTickets() {
+    const card = document.getElementById('pendingStatCard');
+    if (card && !card.dataset.bound) {
+        card.dataset.bound = '1';
+        card.addEventListener('click', abrirModalPendientes);
+        card.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                abrirModalPendientes();
+            }
+        });
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', iniciarPendientesYTickets, { once: true });
+} else {
+    iniciarPendientesYTickets();
 }
