@@ -177,7 +177,7 @@
      <div class="stat-line cyan-line">
      </div>
     </article>
-    <article class="stat-card accent-orange">
+        <article class="stat-card accent-orange pending-trigger-card" id="pendingStatCard" role="button" tabindex="0" aria-label="Ver vehículos pendientes y generar ticket">
      <div class="stat-top">
       <span>
        POR COBRAR
@@ -189,9 +189,12 @@
      <strong id="carsPending">
       &mdash;
      </strong>
-     <small id="pendingAmount">
-      Por cobrar
-     </small>
+     <div class="pending-card-foot">
+      <small id="pendingAmount">
+       Por cobrar
+      </small>
+      <span class="pending-card-chevron" aria-hidden="true">&rsaquo;</span>
+     </div>
      <div class="stat-line orange-line">
      </div>
     </article>
